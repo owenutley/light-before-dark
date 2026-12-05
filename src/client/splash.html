@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, width=device-width, height=device-height, user-scalable=0"
+    />
+    <title>Light Before Dark</title>
+    <link rel="stylesheet" type="text/css" href="splash.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <main class="content">
+      <div class="kicker" id="kicker">Daily maze</div>
+      <h1 class="mode" id="mode">Light Before Dark</h1>
+      <p class="tagline" id="tagline">
+        You are a mouse in the middle of a dark maze. Get out before the sun
+        sets.
+      </p>
+      <p class="status" id="status">Loading today's maze...</p>
+      <button class="play" id="play" disabled>Enter the maze</button>
+    </main>
+    <script type="module" src="splash.ts"></script>
+  </body>
+</html>
