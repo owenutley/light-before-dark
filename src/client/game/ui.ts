@@ -39,12 +39,14 @@ export class Hud {
   private stars = el('div', 'hud-stars');
   private shownStars = -1;
   private resultsButton = el('button', 'hud-button', 'Results');
+  private baseLabel: string;
 
   constructor(puzzle: Puzzle, onResults: () => void) {
     const mode = MODES[puzzle.modeId];
-    this.label.textContent = puzzle.isTest
+    this.baseLabel = puzzle.isTest
       ? `Test: ${mode.name}`
       : `#${puzzle.number} ${mode.name}`;
+    this.label.textContent = this.baseLabel;
     const right = el('div', 'hud-right');
     right.append(this.time, this.stars);
     this.resultsButton.hidden = true;
@@ -64,6 +66,12 @@ export class Hud {
 
   showResultsButton(): void {
     this.resultsButton.hidden = false;
+  }
+
+  setPractice(on: boolean): void {
+    this.label.textContent = on
+      ? `${this.baseLabel} - practice`
+      : this.baseLabel;
   }
 }
 
@@ -115,7 +123,12 @@ const card = (): { overlay: HTMLDivElement; body: HTMLDivElement } => {
 
 export const showIntro = (
   puzzle: Puzzle,
-  opts: { resumeMs: number | null; guest: boolean; onStart: () => void }
+  opts: {
+    resumeMs: number | null;
+    guest: boolean;
+    practice?: boolean;
+    onStart: () => void;
+  }
 ): HTMLDivElement => {
   const mode = MODES[puzzle.modeId];
   const { overlay, body } = card();
@@ -123,7 +136,11 @@ export const showIntro = (
     el(
       'div',
       'card-kicker',
-      puzzle.isTest ? 'Test maze' : `Day ${puzzle.number} - ${puzzle.dateLabel}`
+      opts.practice
+        ? 'Practice run'
+        : puzzle.isTest
+          ? 'Test maze'
+          : `Day ${puzzle.number} - ${puzzle.dateLabel}`
     )
   );
   body.append(el('h1', 'card-title', mode.name));
@@ -145,11 +162,13 @@ export const showIntro = (
     <div>${starsHtml(1, 16)}<span>out before sunset at ${formatTime(NIGHTFALL_MS)}</span></div>`;
   body.append(stars);
 
-  const note = opts.guest
-    ? 'You are not logged in, so this run will not be saved.'
-    : opts.resumeMs !== null
-      ? `You started already. The sun kept setting while you were away: ${formatTime(opts.resumeMs)} gone.`
-      : 'One try a day. The clock starts when you press Start and keeps going if you leave.';
+  const note = opts.practice
+    ? 'Same maze, just for fun. This run is not scored and will not change your time, place or streak.'
+    : opts.guest
+      ? 'You are not logged in, so this run will not be saved.'
+      : opts.resumeMs !== null
+        ? `You started already. The sun kept setting while you were away: ${formatTime(opts.resumeMs)} gone.`
+        : 'One scored try a day. The clock starts when you press Start and keeps going if you leave. You can replay for fun afterwards.';
   body.append(el('p', 'card-note', note));
   body.append(
     el('p', 'card-controls', 'Arrow keys, WASD, swipe, tap, or the pad.')
@@ -158,7 +177,11 @@ export const showIntro = (
   const start = el(
     'button',
     'btn btn-primary',
-    opts.resumeMs !== null ? 'Keep going' : 'Start'
+    opts.practice
+      ? 'Start practice'
+      : opts.resumeMs !== null
+        ? 'Keep going'
+        : 'Start'
   );
   start.addEventListener('click', () => {
     start.disabled = true;
@@ -171,15 +194,16 @@ export const showIntro = (
 };
 
 export type ResultActions = {
-  onShare: () => void;
+  onInvite: () => void;
   onComment: (button: HTMLButtonElement) => void;
+  onPractice: () => void;
   onClose: () => void;
 };
 
 export const showResult = (
   puzzle: Puzzle,
   result: RunResult,
-  opts: { guest: boolean; actions: ResultActions }
+  opts: { guest: boolean; canComment: boolean; actions: ResultActions }
 ): HTMLDivElement => {
   const { overlay, body } = card();
   const escaped = result.outcome === 'escaped';
@@ -277,25 +301,97 @@ export const showResult = (
       )
     );
 
+  // Each button does exactly one thing. Commenting is never bundled with
+  // sharing, replaying or anything else.
   const buttons = el('div', 'card-buttons');
-  const share = el('button', 'btn btn-primary', 'Share result');
-  share.addEventListener('click', opts.actions.onShare);
-  buttons.append(share);
-  if (!opts.guest) {
+  if (opts.canComment) {
     const comment = el(
       'button',
-      'btn',
-      result.commented ? 'Posted to comments' : 'Post to comments'
+      'btn btn-primary',
+      result.commented ? 'Score commented' : 'Comment my score'
     );
     comment.disabled = result.commented;
     comment.addEventListener('click', () => opts.actions.onComment(comment));
     buttons.append(comment);
   }
+  const invite = el('button', 'btn', 'Invite a friend');
+  invite.addEventListener('click', opts.actions.onInvite);
+  buttons.append(invite);
+  body.append(buttons);
+
+  const more = el('div', 'card-buttons');
+  const practice = el('button', 'btn btn-quiet', 'Play again (not scored)');
+  practice.addEventListener('click', opts.actions.onPractice);
   const close = el('button', 'btn btn-quiet', 'See the maze');
   close.addEventListener('click', opts.actions.onClose);
+  more.append(practice, close);
+  body.append(more);
+  body.append(el('p', 'card-note', 'A new maze goes up every morning.'));
+
+  document.body.append(overlay);
+  return overlay;
+};
+
+export type PracticeActions = {
+  onAgain: () => void;
+  onInvite: () => void;
+  onResults: (() => void) | null;
+  onClose: () => void;
+};
+
+/** Result card for an unscored replay. Nothing here is saved or posted. */
+export const showPracticeResult = (
+  puzzle: Puzzle,
+  run: { escaped: boolean; elapsedMs: number; steps: number },
+  scored: RunResult | null,
+  actions: PracticeActions
+): HTMLDivElement => {
+  const { overlay, body } = card();
+  body.append(el('div', 'card-kicker', 'Practice run - not scored'));
+  body.append(
+    el('h1', 'card-title', run.escaped ? 'Out again' : 'The sun set this time')
+  );
+  const stars = starsFor(run.elapsedMs, run.escaped ? 'escaped' : 'night');
+  body.append(
+    el(
+      'p',
+      'card-lead',
+      run.escaped
+        ? `in ${formatTime(run.elapsedMs)} ${sunPhrase(stars)}, ${run.steps} steps (shortest ${puzzle.shortest}).`
+        : 'Practice as much as you like. Tomorrow brings a new maze.'
+    )
+  );
+  const big = el('div', 'result-stars');
+  big.innerHTML = starsHtml(stars, 32);
+  body.append(big);
+  if (scored) {
+    body.append(
+      el(
+        'p',
+        'card-note',
+        scored.outcome === 'escaped'
+          ? `Your scored run today stays at ${formatTime(scored.elapsedMs)}.`
+          : 'Your scored run today stays as a sunset.'
+      )
+    );
+  }
+
+  const buttons = el('div', 'card-buttons');
+  const again = el('button', 'btn btn-primary', 'Play again (not scored)');
+  again.addEventListener('click', actions.onAgain);
+  buttons.append(again);
+  const invite = el('button', 'btn', 'Invite a friend');
+  invite.addEventListener('click', actions.onInvite);
+  buttons.append(invite);
+  if (actions.onResults) {
+    const results = el('button', 'btn', 'My scored result');
+    results.addEventListener('click', actions.onResults);
+    buttons.append(results);
+  }
+  const close = el('button', 'btn btn-quiet', 'See the maze');
+  close.addEventListener('click', actions.onClose);
   buttons.append(close);
   body.append(buttons);
-  body.append(el('p', 'card-note', 'A new maze goes up every morning.'));
 
   document.body.append(overlay);
   return overlay;

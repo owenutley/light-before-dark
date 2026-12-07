@@ -1,12 +1,8 @@
 import { reddit, redis } from '@devvit/web/server';
+import { isT1, type T1, type T3 } from '@devvit/web/shared';
 import { puzzleTitle, type Puzzle } from '../../shared/api';
-import {
-  daysBetween,
-  easternNow,
-  formatDateLabel,
-  weekdayOf,
-} from '../../shared/dates';
-import { generateMaze } from '../../shared/maze';
+import { buildPuzzle } from '../../shared/puzzle';
+import { daysBetween, easternNow, weekdayOf } from '../../shared/dates';
 import { MODES, WEEKDAY_MODES, type ModeId } from '../../shared/modes';
 
 /** Daily puzzles go up at this hour, US Eastern. */
@@ -17,35 +13,13 @@ export const keys = {
   dailyPost: (puzzleKey: string) => `daily-post:${puzzleKey}`,
   postLock: (puzzleKey: string) => `daily-post-lock:${puzzleKey}`,
   postPuzzle: (postId: string) => `post-puzzle:${postId}`,
+  scoreThread: (postId: string) => `score-thread:${postId}`,
+  scoreThreadLock: (postId: string) => `score-thread-lock:${postId}`,
   firstDay: 'meta:first-day',
   play: (puzzleKey: string, userId: string) => `play:${puzzleKey}:${userId}`,
   board: (puzzleKey: string) => `board:${puzzleKey}`,
   stats: (puzzleKey: string) => `stats:${puzzleKey}`,
   user: (userId: string) => `user:${userId}`,
-};
-
-export const buildPuzzle = (
-  puzzleKey: string,
-  modeId: ModeId,
-  number: number,
-  isTest: boolean
-): Puzzle => {
-  const mode = MODES[modeId];
-  const generated = generateMaze({
-    seed: `lbd:${puzzleKey}:${modeId}`,
-    size: mode.size,
-    braid: mode.braid,
-  });
-  return {
-    key: puzzleKey,
-    number,
-    dateLabel: isTest ? 'Test puzzle' : formatDateLabel(puzzleKey),
-    modeId,
-    maze: generated.maze,
-    shortest: generated.shortest,
-    catHome: generated.catHome,
-    isTest,
-  };
 };
 
 export const loadPuzzle = async (puzzleKey: string): Promise<Puzzle | null> => {
@@ -69,7 +43,49 @@ const submitPuzzlePost = async (puzzle: Puzzle): Promise<string> => {
     },
   });
   await redis.set(keys.postPuzzle(post.id), puzzle.key);
+  try {
+    await ensureScoreThread(post.id);
+  } catch (error) {
+    // The comment route creates it later if this fails.
+    console.error('score thread failed', error);
+  }
   return post.id;
+};
+
+export const SCORE_THREAD_TEXT =
+  'Made it out of the maze (or got caught by the sunset)? Share your result as a reply to this comment so the main thread stays free for discussion.';
+
+/**
+ * One app-owned, stickied comment per game post. Score-only comments from
+ * players are posted as replies to it, as Reddit's game score guidance asks.
+ * Returns null if another request is creating it right now.
+ */
+export const ensureScoreThread = async (postId: T3): Promise<T1 | null> => {
+  const existing = await redis.get(keys.scoreThread(postId));
+  if (existing && isT1(existing)) return existing;
+
+  const lockKey = keys.scoreThreadLock(postId);
+  const lockCount = await redis.incrBy(lockKey, 1);
+  await redis.expire(lockKey, 60);
+  if (lockCount > 1) return null;
+
+  try {
+    const comment = await reddit.submitComment({
+      id: postId,
+      text: SCORE_THREAD_TEXT,
+      runAs: 'APP',
+    });
+    try {
+      // Distinguish and sticky it to the top of the thread.
+      await comment.distinguish(true);
+    } catch (error) {
+      console.error('could not sticky the score thread', error);
+    }
+    await redis.set(keys.scoreThread(postId), comment.id);
+    return comment.id;
+  } finally {
+    await redis.del(lockKey);
+  }
 };
 
 export type DailyPostResult =
@@ -131,4 +147,37 @@ export const puzzleKeyForPost = async (
     if (typeof value === 'string') return value;
   }
   return (await redis.get(keys.postPuzzle(postId))) ?? null;
+};
+
+/** Removes stored references to a deleted post. */
+export const cleanupDeletedPost = async (postId: string): Promise<void> => {
+  await Promise.all([
+    redis.del(keys.postPuzzle(postId)),
+    redis.del(keys.scoreThread(postId)),
+    redis.del(keys.scoreThreadLock(postId)),
+  ]);
+};
+
+/** Clears the cached score-thread ID if that comment was deleted. */
+export const cleanupDeletedComment = async (
+  postId: string,
+  commentId: string
+): Promise<void> => {
+  const threadKey = keys.scoreThread(postId);
+  const existing = await redis.get(threadKey);
+  if (existing === commentId) {
+    await redis.del(threadKey);
+  }
+};
+
+export const removePostMetadata = async (postId: string): Promise<void> => {
+  await redis.del(keys.postPuzzle(postId), keys.scoreThread(postId));
+};
+
+export const removeScoreThreadIfMatch = async (
+  postId: string,
+  commentId: string
+): Promise<void> => {
+  const current = await redis.get(keys.scoreThread(postId));
+  if (current === commentId) await redis.del(keys.scoreThread(postId));
 };

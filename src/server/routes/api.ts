@@ -11,13 +11,18 @@ import {
   type StartResponse,
 } from '../../shared/api';
 import {
+  clearCommented,
   finishPlay,
   getPlayState,
   getStats,
   markCommented,
   startPlay,
 } from '../core/play';
-import { loadPuzzle, puzzleKeyForPost } from '../core/puzzles';
+import {
+  ensureScoreThread,
+  loadPuzzle,
+  puzzleKeyForPost,
+} from '../core/puzzles';
 
 export const api = new Hono();
 
@@ -41,6 +46,14 @@ const loadSession = async (): Promise<Session | string> => {
   return { puzzle, postId, userId: userId ?? null, username };
 };
 
+const postUrl = (postId: string): string => {
+  const sub = context.subredditName;
+  const id = postId.replace(/^t3_/, '');
+  return sub
+    ? `https://www.reddit.com/r/${sub}/comments/${id}/`
+    : `https://www.reddit.com/comments/${id}/`;
+};
+
 const fail = (message: string): ErrorResponse => ({ status: 'error', message });
 
 api.get('/init', async (c) => {
@@ -58,6 +71,7 @@ api.get('/init', async (c) => {
       result: null,
       players: stats.players,
       escaped: stats.escaped,
+      postUrl: postUrl(session.postId),
     };
     if (!userId || !username) return c.json(base);
     const state = await getPlayState(puzzle, userId, username);
@@ -105,11 +119,17 @@ api.post('/finish', async (c) => {
   return c.json<FinishResponse>({ type: 'finish', result });
 });
 
+/**
+ * Posts the player's score only after they press "Comment my score".
+ * The text is app-written, so it always goes in as a reply to the one pinned
+ * score comment, and it is submitted as the player, never the app.
+ */
 api.post('/comment', async (c) => {
   const session = await loadSession();
   if (typeof session === 'string') return c.json(fail(session), 400);
   if (!session.userId || !session.username)
     return c.json(fail('Log in to comment.'), 401);
+
   const state = await getPlayState(
     session.puzzle,
     session.userId,
@@ -117,25 +137,29 @@ api.post('/comment', async (c) => {
   );
   if (state.status !== 'done')
     return c.json(fail('Finish the maze first.'), 400);
-  const result = state.result;
+
+  const threadId = await ensureScoreThread(session.postId);
+  if (!threadId)
+    return c.json(fail('Setting up the score thread. Try again.'), 503);
   if (!(await markCommented(session.puzzle.key, session.userId))) {
     return c.json<CommentResponse>({
       type: 'comment',
-      message: 'You already posted your result.',
+      message: 'You already posted your score.',
     });
   }
   try {
     await reddit.submitComment({
-      id: session.postId,
-      text: commentText(session.puzzle, result),
+      id: threadId,
+      text: commentText(session.puzzle, state.result),
       runAs: 'USER',
     });
     return c.json<CommentResponse>({
       type: 'comment',
-      message: 'Your result is posted in the comments.',
+      message: 'Your score is posted under the pinned comment.',
     });
   } catch (error) {
     console.error('comment failed', error);
+    await clearCommented(session.puzzle.key, session.userId);
     return c.json(fail('Could not post the comment.'), 500);
   }
 });

@@ -13,6 +13,8 @@ import { keys } from './puzzles';
 const MAX_MOVES = 4000;
 /** Client and server clocks may disagree by network latency; trust the client within this window. */
 const LATENCY_ALLOWANCE_MS = 4000;
+/** Auto-expire stored user data within 30 days per Reddit's Devvit Rules. */
+const USER_DATA_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 type PlayRecord = {
   startedAt: number;
@@ -81,7 +83,10 @@ export const startPlay = async (
     Date.now().toString()
   );
   if (created) {
-    await redis.hIncrBy(keys.stats(puzzleKey), 'players', 1);
+    await Promise.all([
+      redis.expire(playKey, USER_DATA_TTL_SECONDS),
+      redis.hIncrBy(keys.stats(puzzleKey), 'players', 1),
+    ]);
     return 0;
   }
   const startedAt = Number(await redis.hGet(playKey, 'startedAt'));
@@ -139,18 +144,26 @@ const recordResult = async (
   run: { outcome: Outcome; elapsedMs: number; steps: number }
 ): Promise<void> => {
   const stars = starsFor(run.elapsedMs, run.outcome);
-  await redis.hSet(keys.play(puzzle.key, userId), {
-    outcome: run.outcome,
-    elapsedMs: Math.round(run.elapsedMs).toString(),
-    stars: stars.toString(),
-    steps: run.steps.toString(),
-  });
-  await redis.hIncrBy(keys.stats(puzzle.key), `stars${stars}`, 1);
+  const playKey = keys.play(puzzle.key, userId);
+  await Promise.all([
+    redis.hSet(playKey, {
+      outcome: run.outcome,
+      elapsedMs: Math.round(run.elapsedMs).toString(),
+      stars: stars.toString(),
+      steps: run.steps.toString(),
+    }),
+    redis.expire(playKey, USER_DATA_TTL_SECONDS),
+    redis.hIncrBy(keys.stats(puzzle.key), `stars${stars}`, 1),
+  ]);
   if (run.outcome === 'escaped') {
-    await redis.zAdd(keys.board(puzzle.key), {
-      member: username,
-      score: Math.round(run.elapsedMs),
-    });
+    const boardKey = keys.board(puzzle.key);
+    await Promise.all([
+      redis.zAdd(boardKey, {
+        member: username,
+        score: Math.round(run.elapsedMs),
+      }),
+      redis.expire(boardKey, USER_DATA_TTL_SECONDS),
+    ]);
   }
   if (!puzzle.isTest && isDateKey(puzzle.key))
     await updateStreak(puzzle.key, userId, run.outcome);
@@ -169,12 +182,15 @@ const updateStreak = async (
     streak = user.lastEscape === addDays(puzzleKey, -1) ? previous + 1 : 1;
   }
   const best = Math.max(Number(user.bestStreak ?? 0), streak);
-  await redis.hSet(userKey, {
-    streak: streak.toString(),
-    bestStreak: best.toString(),
-    lastPlayed: puzzleKey,
-    ...(outcome === 'escaped' ? { lastEscape: puzzleKey } : {}),
-  });
+  await Promise.all([
+    redis.hSet(userKey, {
+      streak: streak.toString(),
+      bestStreak: best.toString(),
+      lastPlayed: puzzleKey,
+      ...(outcome === 'escaped' ? { lastEscape: puzzleKey } : {}),
+    }),
+    redis.expire(userKey, USER_DATA_TTL_SECONDS),
+  ]);
 };
 
 export const getStats = async (
@@ -231,10 +247,16 @@ export const markCommented = async (
   puzzleKey: string,
   userId: string
 ): Promise<boolean> => {
-  const first = await redis.hSetNX(
-    keys.play(puzzleKey, userId),
-    'commented',
-    '1'
-  );
+  const playKey = keys.play(puzzleKey, userId);
+  const first = await redis.hSetNX(playKey, 'commented', '1');
+  if (first === 1) await redis.expire(playKey, USER_DATA_TTL_SECONDS);
   return first === 1;
+};
+
+/** Undo markCommented when the comment itself failed, so they can retry. */
+export const clearCommented = async (
+  puzzleKey: string,
+  userId: string
+): Promise<void> => {
+  await redis.hDel(keys.play(puzzleKey, userId), ['commented']);
 };

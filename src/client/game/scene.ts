@@ -132,8 +132,8 @@ export class PlayScene extends Phaser.Scene {
   private speckles: { x: number; y: number; shade: number }[] = [];
   private swipeStart: Point | null = null;
 
-  constructor() {
-    super('play');
+  constructor(key = 'play') {
+    super(key);
   }
 
   init(setup: SceneSetup): void {
@@ -153,7 +153,11 @@ export class PlayScene extends Phaser.Scene {
     this.resetMouse();
     if (this.mode.cat) this.resetCat();
     this.computeLayout();
-    this.scale.on('resize', () => this.computeLayout());
+    // The scale manager outlives this scene (practice replays swap scenes),
+    // so drop the listener when the scene goes away.
+    const onResize = (): void => this.computeLayout();
+    this.scale.on('resize', onResize);
+    this.events.once('destroy', () => this.scale.off('resize', onResize));
     this.setupInput();
     this.onReady();
   }

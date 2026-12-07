@@ -47,6 +47,10 @@ export type InitResponse = {
   /** How many people have played today, for the splash screen. */
   players: number;
   escaped: number;
+  /** Link to this post, for the copy-to-clipboard fallback when sharing. */
+  postUrl: string;
+  /** Standalone build (itch.io): no Reddit, so no score comments. */
+  offline?: boolean;
 };
 
 export type StartResponse = { type: 'start'; elapsedMs: number };
@@ -70,23 +74,7 @@ export const puzzleTitle = (puzzle: Puzzle): string => {
     : `Light Before Dark #${puzzle.number}: ${mode.name}`;
 };
 
-/** Plain text only, no emoji, so it reads the same everywhere it gets pasted. */
-export const shareText = (puzzle: Puzzle, result: RunResult): string => {
-  const lines = [puzzleTitle(puzzle)];
-  if (result.outcome === 'escaped') {
-    lines.push(
-      `I made it out in ${formatTime(result.elapsedMs)} ${sunPhrase(result.stars)}.`
-    );
-    lines.push(`Stars: ${result.stars} of 3`);
-    lines.push(`Steps: ${result.steps} (shortest way out: ${puzzle.shortest})`);
-  } else {
-    lines.push('The sun set before I found the way out.');
-  }
-  if (result.streak > 1) lines.push(`Streak: ${result.streak} days`);
-  return lines.join('\n');
-};
-
-/** Markdown for the optional "post my result" comment. */
+/** The app-written score line, posted from the player's account as a reply to the pinned score comment. */
 export const commentText = (puzzle: Puzzle, result: RunResult): string => {
   if (result.outcome === 'night') {
     return `The sun set before I found the way out of ${MODES[puzzle.modeId].name}.`;
@@ -94,3 +82,7 @@ export const commentText = (puzzle: Puzzle, result: RunResult): string => {
   const rank = result.rank ? ` Place ${result.rank} of ${result.escaped}.` : '';
   return `Made it out in **${formatTime(result.elapsedMs)}** ${sunPhrase(result.stars)} (${result.stars} of 3 stars, ${result.steps} steps).${rank}`;
 };
+
+/** For inviting a friend. No result in it, so it never spoils the maze. */
+export const inviteText = (puzzle: Puzzle): string =>
+  `${puzzleTitle(puzzle)}\nCan you get the mouse out of the dark maze before the sun sets?`;

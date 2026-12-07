@@ -1,9 +1,17 @@
 import Phaser from 'phaser';
 import { showShareSheet } from '@devvit/web/client';
-import { shareText, type InitResponse, type RunResult } from '../shared/api';
+import { inviteText, type InitResponse, type RunResult } from '../shared/api';
 import { starsFor } from '../shared/scoring';
 import { PlayScene, type RunEnd, type SceneHooks } from './game/scene';
-import { Hud, Pad, showError, showIntro, showResult, toast } from './game/ui';
+import {
+  Hud,
+  Pad,
+  showError,
+  showIntro,
+  showPracticeResult,
+  showResult,
+  toast,
+} from './game/ui';
 import { fetchInit, finishRun, postComment, startRun } from './lib/net';
 
 const isTouch = (): boolean =>
@@ -22,54 +30,74 @@ const main = async (): Promise<void> => {
   const { puzzle } = init;
   const guest = init.status === 'guest';
   let result: RunResult | null = init.result;
-  let resultOverlay: HTMLDivElement | null = null;
+  let overlay: HTMLDivElement | null = null;
   let scene: PlayScene | null = null;
+  /** True while an unscored replay is running. Nothing is sent to the server. */
+  let practice = false;
+  let sceneCount = 0;
 
   const hud = new Hud(puzzle, () => openResults());
   const pad = new Pad((dir) => scene?.move(dir));
   pad.root.hidden = !isTouch();
   document.body.append(hud.root, pad.root);
+  window.addEventListener('resize', () => scene?.refreshLayout());
+
+  const closeOverlay = (): void => {
+    overlay?.remove();
+    overlay = null;
+  };
+
+  /** Shares a link to this post. With no `post` given, the sheet uses this one. */
+  const invite = (): void => {
+    const text = inviteText(puzzle);
+    showShareSheet({ title: 'Light Before Dark', text }).catch(async () => {
+      try {
+        await navigator.clipboard.writeText(`${text}\n${init.postUrl}`);
+        toast('Link copied');
+      } catch {
+        toast('Could not share right now');
+      }
+    });
+  };
+
+  /**
+   * Runs only when the player presses "Comment my score". The server posts an
+   * app-written score line from the player's account, as a reply to the
+   * pinned score comment.
+   */
+  const commentScore = async (
+    current: RunResult,
+    button: HTMLButtonElement
+  ): Promise<void> => {
+    button.disabled = true;
+    try {
+      const posted = await postComment();
+      current.commented = true;
+      button.textContent = 'Score commented';
+      toast(posted.message);
+    } catch (error) {
+      button.disabled = false;
+      toast(
+        error instanceof Error ? error.message : 'Could not post the comment'
+      );
+    }
+  };
 
   const openResults = (): void => {
     if (!result) return;
     const current = result;
-    resultOverlay?.remove();
-    resultOverlay = showResult(puzzle, current, {
+    closeOverlay();
+    overlay = showResult(puzzle, current, {
       guest,
+      canComment: !guest && init.offline !== true,
       actions: {
-        onShare: () => {
-          const text = shareText(puzzle, current);
-          showShareSheet({ title: 'Light Before Dark', text }).catch(
-            async () => {
-              try {
-                await navigator.clipboard.writeText(text);
-                toast('Result copied');
-              } catch {
-                toast('Could not share right now');
-              }
-            }
-          );
-        },
+        onInvite: invite,
         onComment: (button) => {
-          button.disabled = true;
-          postComment()
-            .then((response) => {
-              current.commented = true;
-              button.textContent = 'Posted to comments';
-              toast(response.message);
-            })
-            .catch((error: unknown) => {
-              button.disabled = false;
-              toast(
-                error instanceof Error
-                  ? error.message
-                  : 'Could not post the comment'
-              );
-            });
+          void commentScore(current, button);
         },
+        onPractice: () => startPractice(),
         onClose: () => {
-          resultOverlay?.remove();
-          resultOverlay = null;
+          closeOverlay();
           scene?.showReview(current.elapsedMs, current.outcome === 'escaped');
         },
       },
@@ -90,7 +118,7 @@ const main = async (): Promise<void> => {
     commented: true,
   });
 
-  const handleEnd = async (end: RunEnd): Promise<void> => {
+  const handleScoredEnd = async (end: RunEnd): Promise<void> => {
     if (guest) {
       result = localResult(end);
     } else {
@@ -113,6 +141,30 @@ const main = async (): Promise<void> => {
     window.setTimeout(openResults, end.outcome === 'escaped' ? 250 : 900);
   };
 
+  const handlePracticeEnd = (end: RunEnd): void => {
+    const escaped = end.outcome === 'escaped';
+    window.setTimeout(
+      () => {
+        closeOverlay();
+        overlay = showPracticeResult(
+          puzzle,
+          { escaped, elapsedMs: end.elapsedMs, steps: end.steps },
+          result,
+          {
+            onAgain: () => startPractice(),
+            onInvite: invite,
+            onResults: result ? () => openResults() : null,
+            onClose: () => {
+              closeOverlay();
+              scene?.showReview(end.elapsedMs, escaped);
+            },
+          }
+        );
+      },
+      escaped ? 250 : 900
+    );
+  };
+
   const hooks: SceneHooks = {
     onTick: (ms) => hud.setTime(ms),
     onCaught: (by) =>
@@ -122,7 +174,8 @@ const main = async (): Promise<void> => {
           : 'The owl saw you move. Back to the middle.'
       ),
     onEnd: (end) => {
-      void handleEnd(end);
+      if (practice) handlePracticeEnd(end);
+      else void handleScoredEnd(end);
     },
     bottomReserve: () => pad.height,
     topReserve: () => 0,
@@ -140,15 +193,49 @@ const main = async (): Promise<void> => {
       height: window.innerHeight,
     },
   });
-  // Hand Phaser our own instance so we can talk to it once it has been created.
-  const added = new PlayScene();
-  const onReady = (): void => {
-    scene = added;
-    added.refreshLayout();
-    window.addEventListener('resize', () => added.refreshLayout());
 
+  /** Starts a fresh copy of the maze scene, replacing any old one. */
+  const mountScene = (onReady: (fresh: PlayScene) => void): void => {
+    const oldKey = scene?.scene.key;
+    scene = null;
+    if (oldKey) game.scene.remove(oldKey);
+    sceneCount += 1;
+    const key = `play-${sceneCount}`;
+    const fresh = new PlayScene(key);
+    game.scene.add(key, fresh, true, {
+      puzzle,
+      hooks,
+      onReady: () => {
+        scene = fresh;
+        fresh.refreshLayout();
+        onReady(fresh);
+      },
+    });
+  };
+
+  /** A replay of the same maze, after the scored run. Never scored or saved. */
+  const startPractice = (): void => {
+    closeOverlay();
+    practice = true;
+    hud.setPractice(true);
+    hud.setTime(0);
+    mountScene((fresh) => {
+      fresh.setReadyElapsed(0);
+      overlay = showIntro(puzzle, {
+        resumeMs: null,
+        guest,
+        practice: true,
+        onStart: () => {
+          closeOverlay();
+          fresh.startRun(0);
+        },
+      });
+    });
+  };
+
+  mountScene((fresh) => {
     if (init.status === 'done' && result) {
-      added.showReview(result.elapsedMs, result.outcome === 'escaped');
+      fresh.showReview(result.elapsedMs, result.outcome === 'escaped');
       hud.setTime(result.elapsedMs);
       hud.showResultsButton();
       openResults();
@@ -156,15 +243,15 @@ const main = async (): Promise<void> => {
     }
 
     const resumeMs = init.status === 'playing' ? init.elapsedMs : null;
-    added.setReadyElapsed(resumeMs ?? 0);
+    fresh.setReadyElapsed(resumeMs ?? 0);
     hud.setTime(resumeMs ?? 0);
-    const intro = showIntro(puzzle, {
+    overlay = showIntro(puzzle, {
       resumeMs,
       guest,
       onStart: () => {
         const begin = (elapsedMs: number): void => {
-          intro.remove();
-          added.startRun(elapsedMs);
+          closeOverlay();
+          fresh.startRun(elapsedMs);
         };
         if (guest) {
           begin(0);
@@ -178,8 +265,7 @@ const main = async (): Promise<void> => {
           });
       },
     });
-  };
-  game.scene.add('play', added, true, { puzzle, hooks, onReady });
+  });
 };
 
 void main();
