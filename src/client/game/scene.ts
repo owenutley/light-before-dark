@@ -56,8 +56,6 @@ export type SceneHooks = {
   onTick: (elapsedMs: number) => void;
   onEnd: (end: RunEnd) => void;
   onCaught: (by: 'cat' | 'owl') => void;
-  /** Pixels at the bottom the scene must leave free (for the touch pad). */
-  bottomReserve: () => number;
   /** Pixels at the top covered by the HUD. */
   topReserve: () => number;
 };
@@ -269,12 +267,11 @@ export class PlayScene extends Phaser.Scene {
     const width = this.scale.width;
     const height = this.scale.height;
     const top = this.hooks.topReserve();
-    const bottom = this.hooks.bottomReserve();
     const n = this.maze.w + 2;
     const skyH = Math.max(80, Math.min(220, Math.round(height * 0.22)));
     const pad = 8;
     const availW = width - pad * 2;
-    const availH = height - skyH - bottom - pad * 2;
+    const availH = height - skyH - pad * 2;
     let cell = Math.floor(Math.min(availW, availH) / n);
     if (cell >= 32) cell = Math.floor(cell / 8) * 8;
     else if (cell >= 16) cell = Math.floor(cell / 4) * 4;

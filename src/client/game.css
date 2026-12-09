@@ -134,61 +134,9 @@ button {
 }
 
 .btn:focus-visible,
-.hud-button:focus-visible,
-.pad-button:focus-visible {
+.hud-button:focus-visible {
   outline: 3px solid #ffffff;
   outline-offset: 2px;
-}
-
-/* ------------------------------------------------------------ Touch pad */
-
-.pad {
-  position: fixed;
-  left: 50%;
-  bottom: max(12px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  display: grid;
-  grid-template-columns: repeat(3, 56px);
-  grid-template-rows: repeat(3, 44px);
-  gap: 4px;
-  z-index: 5;
-}
-
-.pad[hidden] {
-  display: none;
-}
-
-.pad-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: rgba(36, 30, 64, 0.85);
-  box-shadow:
-    inset -3px -3px 0 rgba(0, 0, 0, 0.4),
-    inset 3px 3px 0 rgba(255, 255, 255, 0.1);
-  touch-action: none;
-}
-
-.pad-button:active {
-  background: rgba(70, 60, 110, 0.95);
-}
-
-.pad-U {
-  grid-column: 2;
-  grid-row: 1;
-}
-.pad-L {
-  grid-column: 1;
-  grid-row: 2;
-}
-.pad-R {
-  grid-column: 3;
-  grid-row: 2;
-}
-.pad-D {
-  grid-column: 2;
-  grid-row: 3;
 }
 
 /* ------------------------------------------------------------ Cards */

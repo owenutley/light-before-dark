@@ -1,5 +1,4 @@
 import type { Puzzle, RunResult } from '../../shared/api';
-import type { Dir } from '../../shared/maze';
 import { MODES } from '../../shared/modes';
 import {
   THREE_STAR_MS,
@@ -10,7 +9,7 @@ import {
   sunPhrase,
 } from '../../shared/scoring';
 import { spriteSvg } from '../lib/paint';
-import { ARROWS, STAR_OFF, STAR_ON } from '../lib/sprites';
+import { STAR_OFF, STAR_ON } from '../lib/sprites';
 
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -75,43 +74,6 @@ export class Hud {
   }
 }
 
-// ---------------------------------------------------------------- Touch pad
-
-export class Pad {
-  readonly root = el('div', 'pad');
-  private repeat: number | null = null;
-
-  constructor(onMove: (dir: Dir) => void) {
-    const dirs: Dir[] = ['U', 'L', 'R', 'D'];
-    for (const dir of dirs) {
-      const button = el('button', `pad-button pad-${dir}`);
-      button.setAttribute(
-        'aria-label',
-        { U: 'Up', D: 'Down', L: 'Left', R: 'Right' }[dir]
-      );
-      button.innerHTML = spriteSvg(ARROWS[dir], 28);
-      const stop = (): void => {
-        if (this.repeat !== null) window.clearInterval(this.repeat);
-        this.repeat = null;
-      };
-      button.addEventListener('pointerdown', (event) => {
-        event.preventDefault();
-        stop();
-        onMove(dir);
-        this.repeat = window.setInterval(() => onMove(dir), 150);
-      });
-      button.addEventListener('pointerup', stop);
-      button.addEventListener('pointerleave', stop);
-      button.addEventListener('pointercancel', stop);
-      this.root.append(button);
-    }
-  }
-
-  get height(): number {
-    return this.root.hidden ? 0 : this.root.getBoundingClientRect().height + 16;
-  }
-}
-
 // ---------------------------------------------------------------- Cards
 
 const card = (): { overlay: HTMLDivElement; body: HTMLDivElement } => {
@@ -171,7 +133,7 @@ export const showIntro = (
         : 'One scored try a day. The clock starts when you press Start and keeps going if you leave. You can replay for fun afterwards.';
   body.append(el('p', 'card-note', note));
   body.append(
-    el('p', 'card-controls', 'Arrow keys, WASD, swipe, tap, or the pad.')
+    el('p', 'card-controls', 'Arrow keys, WASD, swipe, or tap.')
   );
 
   const start = el(

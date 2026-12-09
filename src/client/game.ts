@@ -5,7 +5,6 @@ import { starsFor } from '../shared/scoring';
 import { PlayScene, type RunEnd, type SceneHooks } from './game/scene';
 import {
   Hud,
-  Pad,
   showError,
   showIntro,
   showPracticeResult,
@@ -13,9 +12,6 @@ import {
   toast,
 } from './game/ui';
 import { fetchInit, finishRun, postComment, startRun } from './lib/net';
-
-const isTouch = (): boolean =>
-  window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 const main = async (): Promise<void> => {
   let init: InitResponse;
@@ -37,9 +33,7 @@ const main = async (): Promise<void> => {
   let sceneCount = 0;
 
   const hud = new Hud(puzzle, () => openResults());
-  const pad = new Pad((dir) => scene?.move(dir));
-  pad.root.hidden = !isTouch();
-  document.body.append(hud.root, pad.root);
+  document.body.append(hud.root);
   window.addEventListener('resize', () => scene?.refreshLayout());
 
   const closeOverlay = (): void => {
@@ -177,7 +171,6 @@ const main = async (): Promise<void> => {
       if (practice) handlePracticeEnd(end);
       else void handleScoredEnd(end);
     },
-    bottomReserve: () => pad.height,
     topReserve: () => 0,
   };
 

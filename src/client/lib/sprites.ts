@@ -138,27 +138,3 @@ export const STAR_OFF: PixelSprite = {
   palette: { o: 0x3a3550, y: 0x24203a, l: 0x24203a },
   rows: STAR_ON.rows,
 };
-
-const arrow = (rows: string[]): PixelSprite => ({
-  palette: { a: 0xf3ead8, s: 0x6b5a3a },
-  rows,
-});
-
-const ARROW_UP = arrow([
-  '....a....',
-  '...aaa...',
-  '..aaaaa..',
-  '.aaaaaaa.',
-  'aaaaaaaaa',
-  '...aaa...',
-  '...aaa...',
-  '...aaa...',
-  '...sss...',
-]);
-
-export const ARROWS: Record<Dir, PixelSprite> = {
-  U: ARROW_UP,
-  R: rotateSprite(ARROW_UP),
-  D: rotateSprite(rotateSprite(ARROW_UP)),
-  L: rotateSprite(rotateSprite(rotateSprite(ARROW_UP))),
-};
