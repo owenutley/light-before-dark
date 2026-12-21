@@ -26,10 +26,17 @@ import {
   allWallEdges,
   cellWallEdges,
   computeVision,
-  edgeLine,
   edgeOf,
   type Vision,
 } from '../../shared/vision';
+import {
+  MAZE_COLORS,
+  drawBeveledWall,
+  drawExitMeadow,
+  drawLanternAndMotes,
+  litFloorColor,
+  outerWallColors,
+} from '../lib/mazeArt';
 import {
   clamp01,
   drawSpriteCentered,
@@ -120,7 +127,6 @@ export class PlayScene extends Phaser.Scene {
   private visited = new Set<number>();
   private outerEdges = new Set<number>();
   private allEdges = new Set<number>();
-  private exitEdge = 0;
   private optimalPath: Cell[] = [];
   private exitSpill: { cell: Cell; level: number }[] = [];
 
@@ -153,12 +159,6 @@ export class PlayScene extends Phaser.Scene {
     this.g = this.add.graphics();
     this.allEdges = allWallEdges(this.maze);
     this.outerEdges = this.computeOuterEdges();
-    this.exitEdge = edgeOf(
-      this.maze,
-      this.maze.exit.x,
-      this.maze.exit.y,
-      this.maze.exit.dir
-    );
     this.optimalPath = shortestPath(this.maze);
     this.exitSpill = this.computeExitSpill();
     this.resetMouse();
@@ -575,7 +575,7 @@ export class PlayScene extends Phaser.Scene {
       cy(0),
       this.maze.w * cell,
       this.maze.h * cell,
-      review ? lerpColor(0x1a1724, 0x7d6e55, light) : 0x07060c
+      review ? lerpColor(0x1f1929, 0x7d6e55, light) : MAZE_COLORS.darkInterior
     );
 
     // Lit floor.
@@ -591,7 +591,8 @@ export class PlayScene extends Phaser.Scene {
             this.vision.cells.get(i) ?? 0,
             owlCells.get(i) ?? 0
           );
-          if (level > 0) p.rect(cx(x), cy(y), cell, cell, 0x3d3556, level);
+          if (level > 0)
+            p.rect(cx(x), cy(y), cell, cell, litFloorColor(level), 0.35 + 0.65 * level);
         }
       }
       // Daylight through the exit.
@@ -601,7 +602,7 @@ export class PlayScene extends Phaser.Scene {
           cy(s.cell.y),
           cell,
           cell,
-          0xffcf7a,
+          MAZE_COLORS.exitSpill,
           s.level * (0.3 + 0.7 * light)
         );
       // Paw prints where you have been.
@@ -673,49 +674,56 @@ export class PlayScene extends Phaser.Scene {
 
     // Walls.
     const t = Math.max(2, Math.round(unit * 2));
-    const wall = (edge: number, color: number, alpha = 1): void => {
-      const line = edgeLine(this.maze, edge);
-      const x1 = cx(line.x1) - t / 2;
-      const y1 = cy(line.y1) - t / 2;
-      p.rect(
-        x1,
-        y1,
-        (line.x2 - line.x1) * cell + t,
-        (line.y2 - line.y1) * cell + t,
-        color,
-        alpha
-      );
-    };
-    const outerColor = lerpColor(0x3a3446, 0xb3a487, light);
+    const wall = (
+      edge: number,
+      color: number,
+      hi?: number,
+      sh?: number,
+      alpha = 1
+    ): void => drawBeveledWall(p, this.maze, edge, cx, cy, cell, t, color, hi, sh, alpha);
+    const outer = outerWallColors(light);
     if (review) {
+      const inner = lerpColor(0x5a506b, 0xe8d7b0, light);
+      const innerHi = lerpColor(0x766a8a, 0xfff2cf, light);
       for (const edge of this.allEdges)
         wall(
           edge,
-          this.outerEdges.has(edge)
-            ? outerColor
-            : lerpColor(0x5a5470, 0xd8cfb8, light)
+          this.outerEdges.has(edge) ? outer.base : inner,
+          this.outerEdges.has(edge) ? outer.hi : innerHi,
+          this.outerEdges.has(edge) ? outer.shadow : MAZE_COLORS.wallLitShadow
         );
     } else {
-      for (const edge of this.outerEdges) wall(edge, outerColor);
-      for (const edge of this.remembered) wall(edge, 0x6a6482);
+      for (const edge of this.outerEdges)
+        wall(edge, outer.base, outer.hi, outer.shadow);
+      for (const edge of this.remembered)
+        wall(edge, MAZE_COLORS.wallMemory, MAZE_COLORS.wallMemoryHi);
       for (const [edge, until] of this.owlSeen) {
         const left = (until - now) / OWL_MEMORY_MS;
-        if (left > 0) wall(edge, 0xe8d9a0, clamp01(left * 1.4));
+        if (left > 0)
+          wall(edge, MAZE_COLORS.wallOwl, undefined, undefined, clamp01(left * 1.4));
       }
-      for (const edge of this.vision.edges) wall(edge, 0xd0cae2);
+      for (const edge of this.vision.edges)
+        wall(
+          edge,
+          MAZE_COLORS.wallLit,
+          MAZE_COLORS.wallLitHi,
+          MAZE_COLORS.wallLitShadow
+        );
       if (this.bumpFlash > 0 && this.bumpEdge !== null) {
-        wall(this.bumpEdge, 0xffcf5a, this.bumpFlash * 0.85);
+        wall(
+          this.bumpEdge,
+          MAZE_COLORS.wallBump,
+          MAZE_COLORS.wallLitHi,
+          undefined,
+          this.bumpFlash * 0.85
+        );
       }
     }
 
-    // Exit threshold posts so the opening stands out when lit or in review.
+    // Exit meadow & threshold posts.
     const exitCellIdx = cellIndex(this.maze, this.maze.exit.x, this.maze.exit.y);
-    if (review || this.vision.cells.has(exitCellIdx)) {
-      const line = edgeLine(this.maze, this.exitEdge);
-      const post = Math.max(3, Math.round(t * 1.4));
-      p.rect(cx(line.x1) - post / 2, cy(line.y1) - post / 2, post, post, 0xffcf5a);
-      p.rect(cx(line.x2) - post / 2, cy(line.y2) - post / 2, post, post, 0xffcf5a);
-    }
+    const exitVisible = review || this.vision.cells.has(exitCellIdx);
+    drawExitMeadow(p, this.maze, cx, cy, cell, unit, light, exitVisible);
 
     // Cat: the whole cat when lit, otherwise just its eyes.
     if (this.cat) {
@@ -738,15 +746,14 @@ export class PlayScene extends Phaser.Scene {
       }
     }
 
-    // Mouse.
+    // Mouse + carried lantern.
+    const mousePx = cx(this.drawPos.x + this.bump.x) + cell / 2;
+    const mousePy = cy(this.drawPos.y + this.bump.y) + cell / 2;
+    if (!review) {
+      drawLanternAndMotes(p, mousePx, mousePy, this.facing, cell, unit, now, true);
+    }
     const sprite = (this.stepFrame ? MOUSE_STEP : MOUSE)[this.facing];
-    drawSpriteCentered(
-      p,
-      sprite,
-      cx(this.drawPos.x + this.bump.x) + cell / 2,
-      cy(this.drawPos.y + this.bump.y) + cell / 2,
-      unit
-    );
+    drawSpriteCentered(p, sprite, mousePx, mousePy, unit);
 
     // The owl watches from the corner post.
     if (this.mode.owl) {

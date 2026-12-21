@@ -31,9 +31,16 @@ import {
   clamp01,
   drawSpriteCentered,
   lerp,
-  lerpColor,
   type Painter,
 } from './paint';
+import {
+  MAZE_COLORS,
+  drawBeveledWall,
+  drawExitMeadow,
+  drawLanternAndMotes,
+  litFloorColor,
+  outerWallColors,
+} from './mazeArt';
 import {
   CAT,
   CAT_EYES,
@@ -292,7 +299,16 @@ export class ModePreview {
     const spriteUnit = Math.max(1, cell / 18);
     const shadow = Math.max(4, unit * 2);
 
-    // Pixel drop-shadow to ground the maze.
+    // Warm lantern halo behind the board + pixel drop-shadow.
+    const pad = Math.max(6, unit * 3);
+    p.rect(
+      x - pad,
+      y - pad,
+      cell * this.maze.w + pad * 2,
+      cell * this.maze.h + pad * 2,
+      0xffb24a,
+      0.14
+    );
     p.rect(
       x + shadow,
       y + shadow,
@@ -303,7 +319,7 @@ export class ModePreview {
     );
 
     // Dark interior.
-    p.rect(x, y, cell * this.maze.w, cell * this.maze.h, 0x07060c);
+    p.rect(x, y, cell * this.maze.w, cell * this.maze.h, MAZE_COLORS.darkInterior);
 
     // Lit floor cells (vision + owl gaze).
     const owlCells = new Map<number, number>();
@@ -319,7 +335,15 @@ export class ModePreview {
           this.vision.cells.get(i) ?? 0,
           owlCells.get(i) ?? 0
         );
-        if (level > 0) p.rect(cx(gx), cy(gy), cell, cell, 0x3d3556, level);
+        if (level > 0)
+          p.rect(
+            cx(gx),
+            cy(gy),
+            cell,
+            cell,
+            litFloorColor(level),
+            0.35 + 0.65 * level
+          );
       }
     }
 
@@ -330,7 +354,7 @@ export class ModePreview {
         cy(s.cell.y),
         cell,
         cell,
-        0xffcf7a,
+        MAZE_COLORS.exitSpill,
         s.level * (0.3 + 0.7 * light)
       );
     }
@@ -365,25 +389,43 @@ export class ModePreview {
 
     // Walls.
     const t = Math.max(2, unit);
-    const drawWall = (edge: number, color: number, alpha = 1): void => {
-      const line = edgeLine(this.maze, edge);
-      p.rect(
-        cx(line.x1) - t / 2,
-        cy(line.y1) - t / 2,
-        (line.x2 - line.x1) * cell + t,
-        (line.y2 - line.y1) * cell + t,
-        color,
-        alpha
-      );
-    };
-    const outerColor = lerpColor(0x3a3446, 0xb3a487, light);
-    for (const edge of this.outerEdges) drawWall(edge, outerColor);
-    for (const edge of this.remembered) drawWall(edge, 0x6a6482);
+    const drawWall = (
+      edge: number,
+      color: number,
+      hi?: number,
+      sh?: number,
+      alpha = 1
+    ): void => drawBeveledWall(p, this.maze, edge, cx, cy, cell, t, color, hi, sh, alpha);
+    const outer = outerWallColors(light);
+    for (const edge of this.outerEdges)
+      drawWall(edge, outer.base, outer.hi, outer.shadow);
+    for (const edge of this.remembered)
+      drawWall(edge, MAZE_COLORS.wallMemory, MAZE_COLORS.wallMemoryHi);
     for (const [edge, until] of this.owlSeen) {
       const left = (until - this.simMs) / OWL_MEMORY_MS;
-      if (left > 0) drawWall(edge, 0xe8d9a0, clamp01(left * 1.4));
+      if (left > 0)
+        drawWall(edge, MAZE_COLORS.wallOwl, undefined, undefined, clamp01(left * 1.4));
     }
-    for (const edge of this.vision.edges) drawWall(edge, 0xd0cae2);
+    for (const edge of this.vision.edges)
+      drawWall(
+        edge,
+        MAZE_COLORS.wallLit,
+        MAZE_COLORS.wallLitHi,
+        MAZE_COLORS.wallLitShadow
+      );
+
+    // Sunlit meadow & gate posts at the exit.
+    const exitIdx = cellIndex(this.maze, this.maze.exit.x, this.maze.exit.y);
+    drawExitMeadow(
+      p,
+      this.maze,
+      cx,
+      cy,
+      cell,
+      spriteUnit,
+      light,
+      this.vision.cells.has(exitIdx)
+    );
 
     // Cat: full sprite when lit, glowing eyes in the dark.
     if (this.cat) {
@@ -398,18 +440,24 @@ export class ModePreview {
       else drawSpriteCentered(p, CAT, px, py, spriteUnit, 0.9, CAT_EYES);
     }
 
-    // Mouse.
+    // Mouse + flickering lantern.
     const mt = clamp01(this.moveElapsed / MOVE_ANIM_MS);
     const mx = lerp(this.fromPos.x, this.pos.x, mt);
     const my = lerp(this.fromPos.y, this.pos.y, mt);
-    const sprite = (this.stepFrame ? MOUSE_STEP : MOUSE)[this.facing];
-    drawSpriteCentered(
+    const mousePx = cx(mx) + cell / 2;
+    const mousePy = cy(my) + cell / 2;
+    drawLanternAndMotes(
       p,
-      sprite,
-      cx(mx) + cell / 2,
-      cy(my) + cell / 2,
-      spriteUnit
+      mousePx,
+      mousePy,
+      this.facing,
+      cell,
+      spriteUnit,
+      this.simMs,
+      false
     );
+    const sprite = (this.stepFrame ? MOUSE_STEP : MOUSE)[this.facing];
+    drawSpriteCentered(p, sprite, mousePx, mousePy, spriteUnit);
 
     // Owl on the corner post.
     if (this.mode.owl) {

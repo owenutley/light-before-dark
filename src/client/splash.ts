@@ -16,7 +16,7 @@ const status = document.querySelector<HTMLElement>('#status');
 const button = document.querySelector<HTMLButtonElement>('#play');
 
 let preview: ModePreview | null = null;
-let skyMs = 40_000;
+let skyMs = 16_000;
 let rafId: number | null = null;
 let lastFrame = 0;
 
