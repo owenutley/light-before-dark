@@ -19,9 +19,14 @@ let preview: ModePreview | null = null;
 let skyMs = 16_000;
 let rafId: number | null = null;
 let lastFrame = 0;
+let isIntersecting = true;
+let isDocVisible = !document.hidden;
 
 const reducedMotion = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const shouldAnimate = (): boolean =>
+  !reducedMotion() && isIntersecting && isDocVisible;
 
 const setPreviewMode = (modeId: ModeId): void => {
   if (preview?.mode.id === modeId) return;
@@ -106,26 +111,56 @@ const draw = (now = 0): void => {
   }
 };
 
+const stopLoop = (): void => {
+  if (rafId === null) return;
+  window.cancelAnimationFrame(rafId);
+  rafId = null;
+};
+
 const tick = (now: number): void => {
+  if (!shouldAnimate()) {
+    rafId = null;
+    return;
+  }
   const delta = lastFrame ? now - lastFrame : 0;
   lastFrame = now;
   if (preview && delta > 0) preview.update(delta);
   draw(now);
-  if (!reducedMotion()) {
-    rafId = window.requestAnimationFrame(tick);
-  } else {
-    rafId = null;
-  }
+  rafId = window.requestAnimationFrame(tick);
 };
 
 const startLoop = (): void => {
   if (rafId !== null) return;
   lastFrame = performance.now();
   draw(lastFrame);
-  if (!reducedMotion()) {
+  if (shouldAnimate()) {
     rafId = window.requestAnimationFrame(tick);
   }
 };
+
+const syncPlayback = (): void => {
+  if (!preview) return;
+  if (shouldAnimate()) startLoop();
+  else stopLoop();
+};
+
+document.addEventListener('visibilitychange', () => {
+  isDocVisible = !document.hidden;
+  syncPlayback();
+});
+
+if ('IntersectionObserver' in window && canvas) {
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      isIntersecting = entry.isIntersecting;
+      syncPlayback();
+    },
+    { threshold: 0.01 }
+  );
+  observer.observe(canvas);
+}
 
 const starRow = (count: number): string => {
   let html = '';
