@@ -1,7 +1,7 @@
 export type ModeId =
-  'glow' | 'hall' | 'cross' | 'whiskers' | 'cat' | 'owl' | 'night';
+  'glow' | 'hall' | 'cross' | 'xray' | 'cat' | 'owl' | 'night';
 
-export type VisionKind = 'glow' | 'hall' | 'cross' | 'whiskers';
+export type VisionKind = 'glow' | 'hall' | 'cross' | 'xray';
 
 export type Mode = {
   id: ModeId;
@@ -70,18 +70,17 @@ export const MODES: Record<ModeId, Mode> = {
     owl: false,
     braid: 0.1,
   },
-  whiskers: {
-    id: 'whiskers',
-    name: 'Whiskers',
-    tagline: 'Feel your way out.',
+  xray: {
+    id: 'xray',
+    name: 'X-Ray',
+    tagline: 'See right through the walls.',
     rules: [
-      'You only feel the walls right beside you.',
-      'Every wall you touch stays on your map.',
+      'You see one step in every direction, including corners, right through walls.',
     ],
     size: 9,
-    vision: 'whiskers',
+    vision: 'xray',
     glowRadius: 0,
-    remember: true,
+    remember: false,
     cat: false,
     owl: false,
     braid: 0.1,
@@ -145,7 +144,7 @@ export const WEEKDAY_MODES: readonly ModeId[] = [
   'glow',
   'hall',
   'cross',
-  'whiskers',
+  'xray',
   'cat',
   'owl',
 ];
@@ -154,7 +153,7 @@ export const MODE_IDS: readonly ModeId[] = [
   'glow',
   'hall',
   'cross',
-  'whiskers',
+  'xray',
   'cat',
   'owl',
   'night',

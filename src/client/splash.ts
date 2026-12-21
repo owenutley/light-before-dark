@@ -1,85 +1,34 @@
 import { requestExpandedMode } from '@devvit/web/client';
 import type { InitResponse } from '../shared/api';
-import { generateMaze } from '../shared/maze';
-import { MODES } from '../shared/modes';
+import { MODES, type ModeId } from '../shared/modes';
 import { formatTime, sunPhrase } from '../shared/scoring';
-import { computeVision, edgeLine, allWallEdges } from '../shared/vision';
 import { drawTextCentered, textWidth } from './lib/font';
-import {
-  canvasPainter,
-  drawSpriteCentered,
-  lerpColor,
-  spriteSvg,
-  type Painter,
-} from './lib/paint';
+import { canvasPainter, lerpColor, spriteSvg } from './lib/paint';
+import { ModePreview } from './lib/preview';
 import { daylight, drawSky } from './lib/sky';
-import { MOUSE, STAR_OFF, STAR_ON } from './lib/sprites';
+import { STAR_OFF, STAR_ON } from './lib/sprites';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#scene');
+const content = document.querySelector<HTMLElement>('.content');
 const kicker = document.querySelector<HTMLElement>('#kicker');
 const modeName = document.querySelector<HTMLElement>('#mode');
-const tagline = document.querySelector<HTMLElement>('#tagline');
 const status = document.querySelector<HTMLElement>('#status');
 const button = document.querySelector<HTMLButtonElement>('#play');
 
-// A decorative maze (not today's) for the landscape.
-const decor = generateMaze({ seed: 'splash-decor', size: 7, braid: 0.1 });
-const decorVision = computeVision(
-  decor.maze,
-  MODES.glow,
-  decor.maze.start,
-  'R'
-);
-const decorEdges = allWallEdges(decor.maze);
-
+let preview: ModePreview | null = null;
 let skyMs = 40_000;
+let rafId: number | null = null;
+let lastFrame = 0;
 
-const drawDecorMaze = (
-  p: Painter,
-  x: number,
-  y: number,
-  size: number,
-  unit: number,
-  light: number
-): void => {
-  const { maze } = decor;
-  const cell = Math.floor(size / maze.w);
-  p.rect(x, y, cell * maze.w, cell * maze.h, 0x07060c);
-  decorVision.cells.forEach((level, i) => {
-    const cx = i % maze.w;
-    const cy = Math.floor(i / maze.w);
-    p.rect(x + cx * cell, y + cy * cell, cell, cell, 0x3d3556, level);
-  });
-  const t = Math.max(2, unit);
-  for (const edge of decorEdges) {
-    const line = edgeLine(maze, edge);
-    const outer =
-      line.x1 === 0 && line.x2 === 0
-        ? true
-        : line.y1 === 0 && line.y2 === 0
-          ? true
-          : line.x1 === maze.w || line.y1 === maze.h;
-    const visible = outer || decorVision.edges.has(edge);
-    if (!visible) continue;
-    p.rect(
-      x + line.x1 * cell - t / 2,
-      y + line.y1 * cell - t / 2,
-      (line.x2 - line.x1) * cell + t,
-      (line.y2 - line.y1) * cell + t,
-      outer ? lerpColor(0x3a3446, 0xb3a487, light) : 0xd0cae2
-    );
-  }
-  const start = maze.start;
-  drawSpriteCentered(
-    p,
-    MOUSE.R,
-    x + (start.x + 0.5) * cell,
-    y + (start.y + 0.5) * cell,
-    cell / 18
-  );
+const reducedMotion = (): boolean =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const setPreviewMode = (modeId: ModeId): void => {
+  if (preview?.mode.id === modeId) return;
+  preview = new ModePreview(modeId);
 };
 
-const draw = (): void => {
+const draw = (now = 0): void => {
   if (!canvas) return;
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -109,32 +58,72 @@ const draw = (): void => {
       lerpColor(0x090b10, i % 2 ? 0x86b45c : 0x4f7a35, light)
     );
   }
-  drawSky(p, 0, 0, w, skyH, skyMs, unit);
+  drawSky(p, 0, 0, w, skyH, skyMs, unit, now);
 
   // Title, sized to fit.
   const title = 'LIGHT BEFORE DARK';
   let titleUnit = Math.max(2, Math.floor((w * 0.86) / textWidth(title, 1)));
   titleUnit = Math.min(titleUnit, Math.max(2, Math.floor(skyH / 18)));
+  const titleY = Math.round(w < 520 ? Math.min(skyH * 0.1, 18) : skyH * 0.16);
   drawTextCentered(
     p,
     title,
     w / 2,
-    Math.round(skyH * 0.16),
+    titleY,
     titleUnit,
     0xfff4d6,
     0x2a1830
   );
 
-  if (w >= 520) {
-    const size = Math.min(Math.round(h * 0.4), Math.round(w * 0.28));
-    drawDecorMaze(
-      p,
-      Math.round(w * 0.06),
-      skyH - Math.round(size * 0.35),
-      size,
-      unit,
-      light
-    );
+  if (preview) {
+    if (w >= 520) {
+      const bandTop = Math.max(titleY + titleUnit * 8 + 10, Math.round(h * 0.42));
+      const size = Math.min(Math.round(h * 0.48), Math.round(w * 0.34), h - bandTop - 16);
+      const drawn = Math.floor(size / 7) * 7;
+      const py = Math.round(bandTop + (h - bandTop - drawn) / 2);
+      preview.draw(p, Math.round(w * 0.93 - drawn), py, size, unit, light);
+    } else {
+      const titleBottom = titleY + titleUnit * 8;
+      const contentH = content?.getBoundingClientRect().height ?? 130;
+      const top = titleBottom + 8;
+      const bottom = h - contentH - 8;
+      const availH = Math.max(0, bottom - top);
+      const availW = Math.round(w * 0.72);
+      const size = Math.min(availH, availW, 224);
+      const cell = Math.floor(size / 7);
+      if (cell >= 7) {
+        const drawn = cell * 7;
+        preview.draw(
+          p,
+          Math.round((w - drawn) / 2),
+          Math.round(top + (availH - drawn) / 2),
+          size,
+          unit,
+          light
+        );
+      }
+    }
+  }
+};
+
+const tick = (now: number): void => {
+  const delta = lastFrame ? now - lastFrame : 0;
+  lastFrame = now;
+  if (preview && delta > 0) preview.update(delta);
+  draw(now);
+  if (!reducedMotion()) {
+    rafId = window.requestAnimationFrame(tick);
+  } else {
+    rafId = null;
+  }
+};
+
+const startLoop = (): void => {
+  if (rafId !== null) return;
+  lastFrame = performance.now();
+  draw(lastFrame);
+  if (!reducedMotion()) {
+    rafId = window.requestAnimationFrame(tick);
   }
 };
 
@@ -153,7 +142,6 @@ const render = (init: InitResponse): void => {
       ? 'Test maze'
       : `Day ${puzzle.number} - ${puzzle.dateLabel}`;
   if (modeName) modeName.textContent = mode.name;
-  if (tagline) tagline.textContent = mode.tagline;
 
   let label = 'Enter the maze';
   if (init.status === 'done' && init.result) {
@@ -173,22 +161,29 @@ const render = (init: InitResponse): void => {
       status.textContent =
         'You are still in there, and the sun is still setting.';
   } else if (status) {
-    status.textContent =
-      init.players > 0
-        ? `${init.escaped} of ${init.players} ${init.players === 1 ? 'mouse' : 'mice'} made it out today.`
-        : 'Be the first one out today.';
+    const parts: string[] = [mode.tagline];
+    if (init.players > 0) {
+      const counts = `${init.escaped} of ${init.players} ${init.players === 1 ? 'mouse' : 'mice'} escaped`;
+      const fastest =
+        typeof init.fastestMs === 'number'
+          ? `Fastest: ${formatTime(init.fastestMs)}`
+          : null;
+      parts.push(fastest ? `${counts} · ${fastest}` : `${counts}.`);
+    }
+    status.textContent = parts.join(' ');
   }
   if (button) {
     button.textContent = label;
     button.disabled = false;
   }
-  draw();
+  setPreviewMode(puzzle.modeId);
+  startLoop();
 };
 
 button?.addEventListener('click', (event) =>
   requestExpandedMode(event, 'game')
 );
-window.addEventListener('resize', draw);
+window.addEventListener('resize', () => draw(performance.now()));
 draw();
 
 fetch('/api/init')
@@ -198,6 +193,8 @@ fetch('/api/init')
     render(data);
   })
   .catch(() => {
-    if (status) status.textContent = 'A new maze goes up every morning.';
+    if (status) status.textContent = '';
     if (button) button.disabled = false;
+    setPreviewMode('glow');
+    startLoop();
   });

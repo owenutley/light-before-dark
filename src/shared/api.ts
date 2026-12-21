@@ -47,6 +47,8 @@ export type InitResponse = {
   /** How many people have played today, for the splash screen. */
   players: number;
   escaped: number;
+  /** Fastest escape time today in ms, if anyone has escaped. */
+  fastestMs?: number | null;
   /** Link to this post, for the copy-to-clipboard fallback when sharing. */
   postUrl: string;
   /** Standalone build (itch.io): no Reddit, so no score comments. */
@@ -76,11 +78,14 @@ export const puzzleTitle = (puzzle: Puzzle): string => {
 
 /** The app-written score line, posted from the player's account as a reply to the pinned score comment. */
 export const commentText = (puzzle: Puzzle, result: RunResult): string => {
+  const mode = MODES[puzzle.modeId].name;
   if (result.outcome === 'night') {
-    return `The sun set before I found the way out of ${MODES[puzzle.modeId].name}.`;
+    return `☆☆☆ | Nightfall in **${mode}** — the sun set before I found the way out.`;
   }
-  const rank = result.rank ? ` Place ${result.rank} of ${result.escaped}.` : '';
-  return `Made it out in **${formatTime(result.elapsedMs)}** ${sunPhrase(result.stars)} (${result.stars} of 3 stars, ${result.steps} steps).${rank}`;
+  const stars = '★'.repeat(result.stars) + '☆'.repeat(3 - result.stars);
+  const optimal = result.steps === result.shortest ? ' (Optimal path!)' : '';
+  const rank = result.rank ? ` | Rank #${result.rank}/${result.escaped}` : '';
+  return `${stars} | **${formatTime(result.elapsedMs)}** | ${result.steps}/${result.shortest} steps${optimal}${rank} — ${sunPhrase(result.stars)}`;
 };
 
 /** For inviting a friend. No result in it, so it never spoils the maze. */

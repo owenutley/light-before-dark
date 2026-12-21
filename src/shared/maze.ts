@@ -92,6 +92,27 @@ export const distancesFrom = (maze: Maze, from: Cell): number[] => {
   return dist;
 };
 
+/** One shortest path of cells from `maze.start` to `maze.exit`. */
+export const shortestPath = (maze: Maze): Cell[] => {
+  const dist = distancesFrom(maze, maze.start);
+  const path: Cell[] = [{ x: maze.exit.x, y: maze.exit.y }];
+  let cur: Cell = { x: maze.exit.x, y: maze.exit.y };
+  let curDist = dist[cellIndex(maze, cur.x, cur.y)] ?? 0;
+  while (curDist > 0) {
+    const prevDir = openDirs(maze, cur).find((dir) => {
+      const nx = cur.x + DIRS[dir].dx;
+      const ny = cur.y + DIRS[dir].dy;
+      return (dist[cellIndex(maze, nx, ny)] ?? -1) === curDist - 1;
+    });
+    if (!prevDir) break;
+    cur = { x: cur.x + DIRS[prevDir].dx, y: cur.y + DIRS[prevDir].dy };
+    curDist--;
+    path.push(cur);
+  }
+  path.reverse();
+  return path;
+};
+
 const countBits = (n: number): number => {
   let count = 0;
   for (let v = n; v; v &= v - 1) count++;

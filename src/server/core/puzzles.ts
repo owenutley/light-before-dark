@@ -112,22 +112,27 @@ export const postDailyPuzzle = async (opts: {
   if (existing) return { status: 'exists', postId: existing };
 
   // Only the first caller gets 1 back, so two overlapping runs cannot double post.
-  const lockCount = await redis.incrBy(keys.postLock(puzzleKey), 1);
-  await redis.expire(keys.postLock(puzzleKey), 120);
+  const lockKey = keys.postLock(puzzleKey);
+  const lockCount = await redis.incrBy(lockKey, 1);
+  await redis.expire(lockKey, 120);
   if (lockCount > 1) return { status: 'busy' };
 
-  let firstDay = await redis.get(keys.firstDay);
-  if (!firstDay) {
-    firstDay = puzzleKey;
-    await redis.set(keys.firstDay, firstDay);
+  try {
+    let firstDay = await redis.get(keys.firstDay);
+    if (!firstDay) {
+      firstDay = puzzleKey;
+      await redis.set(keys.firstDay, firstDay);
+    }
+    const number = Math.max(1, daysBetween(firstDay, puzzleKey) + 1);
+    const modeId = WEEKDAY_MODES[weekdayOf(puzzleKey)] ?? 'glow';
+    const puzzle = buildPuzzle(puzzleKey, modeId, number, false);
+    await savePuzzle(puzzle);
+    const postId = await submitPuzzlePost(puzzle);
+    await redis.set(keys.dailyPost(puzzleKey), postId);
+    return { status: 'posted', postId, puzzle };
+  } finally {
+    await redis.del(lockKey);
   }
-  const number = Math.max(1, daysBetween(firstDay, puzzleKey) + 1);
-  const modeId = WEEKDAY_MODES[weekdayOf(puzzleKey)] ?? 'glow';
-  const puzzle = buildPuzzle(puzzleKey, modeId, number, false);
-  await savePuzzle(puzzle);
-  const postId = await submitPuzzlePost(puzzle);
-  await redis.set(keys.dailyPost(puzzleKey), postId);
-  return { status: 'posted', postId, puzzle };
 };
 
 /** For mods: post any mode right now, with its own leaderboard, to try it out. */
@@ -168,16 +173,4 @@ export const cleanupDeletedComment = async (
   if (existing === commentId) {
     await redis.del(threadKey);
   }
-};
-
-export const removePostMetadata = async (postId: string): Promise<void> => {
-  await redis.del(keys.postPuzzle(postId), keys.scoreThread(postId));
-};
-
-export const removeScoreThreadIfMatch = async (
-  postId: string,
-  commentId: string
-): Promise<void> => {
-  const current = await redis.get(keys.scoreThread(postId));
-  if (current === commentId) await redis.del(keys.scoreThread(postId));
 };

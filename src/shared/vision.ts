@@ -3,6 +3,7 @@ import {
   DIRS,
   cellIndex,
   hasWall,
+  inBounds,
   openDirs,
   tryStep,
   type Cell,
@@ -108,6 +109,8 @@ const glowVision = (
 
 const hallVision = (vision: Vision, maze: Maze, pos: Cell): void => {
   for (const dir of DIR_LIST) {
+    const sides: readonly Dir[] =
+      dir === 'U' || dir === 'D' ? ['L', 'R'] : ['U', 'D'];
     let cur = pos;
     for (let step = 1; step < 64; step++) {
       const result = tryStep(maze, cur, dir);
@@ -119,6 +122,11 @@ const hallVision = (vision: Vision, maze: Maze, pos: Cell): void => {
       if (result.kind === 'escaped') break;
       cur = result.to;
       light(vision, maze, cur, Math.max(0.2, 0.6 - step * 0.06));
+      for (const side of sides) {
+        if (hasWall(maze, cur.x, cur.y, side)) {
+          vision.edges.add(edgeOf(maze, cur.x, cur.y, side));
+        }
+      }
     }
   }
 };
@@ -127,6 +135,20 @@ const crossVision = (vision: Vision, maze: Maze, facing: Dir): void => {
   const wantHorizontal = facing === 'U' || facing === 'D';
   for (const edge of allWallEdges(maze)) {
     if (isHorizontalEdge(maze, edge) === wantHorizontal) vision.edges.add(edge);
+  }
+};
+
+const xrayVision = (vision: Vision, maze: Maze, pos: Cell): void => {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = pos.x + dx;
+      const ny = pos.y + dy;
+      if (!inBounds(maze, nx, ny)) continue;
+      const level = Math.abs(dx) + Math.abs(dy) === 1 ? 0.65 : 0.45;
+      light(vision, maze, { x: nx, y: ny }, level);
+      for (const edge of cellWallEdges(maze, nx, ny)) vision.edges.add(edge);
+    }
   }
 };
 
@@ -151,7 +173,8 @@ export const computeVision = (
     case 'cross':
       crossVision(vision, maze, facing);
       break;
-    case 'whiskers':
+    case 'xray':
+      xrayVision(vision, maze, pos);
       break;
   }
   return vision;

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { Puzzle } from '../../shared/api';
 import {
   CAT_STEP_MS,
+  catSeesMouse,
   owlAt,
   owlCovers,
   owlLineCells,
@@ -12,6 +13,7 @@ import {
 import {
   DIRS,
   cellIndex,
+  shortestPath,
   tryStep,
   type Cell,
   type Dir,
@@ -107,6 +109,8 @@ export class PlayScene extends Phaser.Scene {
   private queued: Dir | null = null;
   private inputLockedUntil = 0;
   private bump: Point = { x: 0, y: 0 };
+  private bumpEdge: number | null = null;
+  private bumpFlash = 0;
   private moves: string[] = [];
   private steps = 0;
 
@@ -116,6 +120,8 @@ export class PlayScene extends Phaser.Scene {
   private visited = new Set<number>();
   private outerEdges = new Set<number>();
   private allEdges = new Set<number>();
+  private exitEdge = 0;
+  private optimalPath: Cell[] = [];
   private exitSpill: { cell: Cell; level: number }[] = [];
 
   private cat: CatState | null = null;
@@ -147,6 +153,13 @@ export class PlayScene extends Phaser.Scene {
     this.g = this.add.graphics();
     this.allEdges = allWallEdges(this.maze);
     this.outerEdges = this.computeOuterEdges();
+    this.exitEdge = edgeOf(
+      this.maze,
+      this.maze.exit.x,
+      this.maze.exit.y,
+      this.maze.exit.dir
+    );
+    this.optimalPath = shortestPath(this.maze);
     this.exitSpill = this.computeExitSpill();
     this.resetMouse();
     if (this.mode.cat) this.resetCat();
@@ -379,6 +392,8 @@ export class PlayScene extends Phaser.Scene {
     if (result.kind === 'blocked') {
       if (facingChanged) this.refreshVision();
       this.bump = { x: DIRS[dir].dx * 0.12, y: DIRS[dir].dy * 0.12 };
+      this.bumpEdge = edgeOf(this.maze, this.pos.x, this.pos.y, dir);
+      this.bumpFlash = 1;
       this.tweens.add({ targets: this.bump, x: 0, y: 0, duration: 120 });
       return;
     }
@@ -477,16 +492,22 @@ export class PlayScene extends Phaser.Scene {
       this.hooks.onTick(Math.min(this.elapsed(), NIGHTFALL_MS));
     }
     this.flash = Math.max(0, this.flash - delta / 400);
+    this.bumpFlash = Math.max(0, this.bumpFlash - delta / 180);
     this.draw();
   }
 
   private updateOwl(elapsed: number): void {
+    const now = performance.now();
     this.owl = owlAt(elapsed, this.maze.w);
-    if (!this.owl.lit) return;
-    const until = performance.now() + OWL_MEMORY_MS;
-    for (const cell of owlLineCells(this.maze, this.owl.lit)) {
-      for (const edge of cellWallEdges(this.maze, cell.x, cell.y))
-        this.owlSeen.set(edge, until);
+    if (this.owl.lit) {
+      const until = now + OWL_MEMORY_MS;
+      for (const cell of owlLineCells(this.maze, this.owl.lit)) {
+        for (const edge of cellWallEdges(this.maze, cell.x, cell.y))
+          this.owlSeen.set(edge, until);
+      }
+    }
+    for (const [edge, until] of this.owlSeen) {
+      if (until <= now) this.owlSeen.delete(edge);
     }
   }
 
@@ -596,6 +617,31 @@ export class PlayScene extends Phaser.Scene {
           0.16
         );
       }
+    } else {
+      // Review mode: show where you walked and the shortest route out.
+      for (const i of this.visited) {
+        const x = i % this.maze.w;
+        const y = Math.floor(i / this.maze.w);
+        drawSpriteCentered(
+          p,
+          PAW,
+          cx(x) + cell / 2,
+          cy(y) + cell / 2,
+          Math.max(1, unit),
+          0.25
+        );
+      }
+      const dot = Math.max(3, Math.round(cell * 0.16));
+      for (const step of this.optimalPath) {
+        p.rect(
+          cx(step.x) + Math.round((cell - dot) / 2),
+          cy(step.y) + Math.round((cell - dot) / 2),
+          dot,
+          dot,
+          0xffcf5a,
+          0.85
+        );
+      }
     }
 
     // The owl's gaze: a faint warning, then the bright line.
@@ -654,10 +700,21 @@ export class PlayScene extends Phaser.Scene {
       for (const edge of this.remembered) wall(edge, 0x6a6482);
       for (const [edge, until] of this.owlSeen) {
         const left = (until - now) / OWL_MEMORY_MS;
-        if (left <= 0) this.owlSeen.delete(edge);
-        else wall(edge, 0xe8d9a0, clamp01(left * 1.4));
+        if (left > 0) wall(edge, 0xe8d9a0, clamp01(left * 1.4));
       }
       for (const edge of this.vision.edges) wall(edge, 0xd0cae2);
+      if (this.bumpFlash > 0 && this.bumpEdge !== null) {
+        wall(this.bumpEdge, 0xffcf5a, this.bumpFlash * 0.85);
+      }
+    }
+
+    // Exit threshold posts so the opening stands out when lit or in review.
+    const exitCellIdx = cellIndex(this.maze, this.maze.exit.x, this.maze.exit.y);
+    if (review || this.vision.cells.has(exitCellIdx)) {
+      const line = edgeLine(this.maze, this.exitEdge);
+      const post = Math.max(3, Math.round(t * 1.4));
+      p.rect(cx(line.x1) - post / 2, cy(line.y1) - post / 2, post, post, 0xffcf5a);
+      p.rect(cx(line.x2) - post / 2, cy(line.y2) - post / 2, post, post, 0xffcf5a);
     }
 
     // Cat: the whole cat when lit, otherwise just its eyes.
@@ -667,8 +724,18 @@ export class PlayScene extends Phaser.Scene {
         review || this.vision.cells.has(catCell) || owlCells.has(catCell);
       const px = cx(this.catDraw.x) + cell / 2;
       const py = cy(this.catDraw.y) + cell / 2;
-      if (lit) drawSpriteCentered(p, CAT, px, py, unit);
-      else drawSpriteCentered(p, CAT, px, py, unit, 0.9, CAT_EYES);
+      if (lit) {
+        drawSpriteCentered(p, CAT, px, py, unit);
+        if (!review && catSeesMouse(this.maze, this.cat, this.pos)) {
+          const u = Math.max(2, Math.round(unit));
+          const ax = Math.round(px - u);
+          const ay = Math.round(py - cell * 0.45);
+          p.rect(ax, ay - u * 3, u * 2, u * 2, 0xff5a5a);
+          p.rect(ax, ay, u * 2, u, 0xff5a5a);
+        }
+      } else {
+        drawSpriteCentered(p, CAT, px, py, unit, 0.9, CAT_EYES);
+      }
     }
 
     // Mouse.

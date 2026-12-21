@@ -71,6 +71,7 @@ api.get('/init', async (c) => {
       result: null,
       players: stats.players,
       escaped: stats.escaped,
+      fastestMs: stats.fastestMs,
       postUrl: postUrl(session.postId),
     };
     if (!userId || !username) return c.json(base);
@@ -95,28 +96,38 @@ api.get('/init', async (c) => {
 });
 
 api.post('/start', async (c) => {
-  const session = await loadSession();
-  if (typeof session === 'string') return c.json(fail(session), 400);
-  if (!session.userId)
-    return c.json(fail('Log in to play for the leaderboard.'), 401);
-  const elapsedMs = await startPlay(session.puzzle.key, session.userId);
-  return c.json<StartResponse>({ type: 'start', elapsedMs });
+  try {
+    const session = await loadSession();
+    if (typeof session === 'string') return c.json(fail(session), 400);
+    if (!session.userId)
+      return c.json(fail('Log in to play for the leaderboard.'), 401);
+    const elapsedMs = await startPlay(session.puzzle.key, session.userId);
+    return c.json<StartResponse>({ type: 'start', elapsedMs });
+  } catch (error) {
+    console.error('start failed', error);
+    return c.json(fail('Could not start the run.'), 500);
+  }
 });
 
 api.post('/finish', async (c) => {
-  const session = await loadSession();
-  if (typeof session === 'string') return c.json(fail(session), 400);
-  if (!session.userId || !session.username)
-    return c.json(fail('Log in to save your time.'), 401);
-  const body = await c.req.json<FinishRequest>();
-  const result = await finishPlay(
-    session.puzzle,
-    session.userId,
-    session.username,
-    body
-  );
-  if ('error' in result) return c.json(fail(result.error), 400);
-  return c.json<FinishResponse>({ type: 'finish', result });
+  try {
+    const session = await loadSession();
+    if (typeof session === 'string') return c.json(fail(session), 400);
+    if (!session.userId || !session.username)
+      return c.json(fail('Log in to save your time.'), 401);
+    const body = await c.req.json<FinishRequest>();
+    const result = await finishPlay(
+      session.puzzle,
+      session.userId,
+      session.username,
+      body
+    );
+    if ('error' in result) return c.json(fail(result.error), 400);
+    return c.json<FinishResponse>({ type: 'finish', result });
+  } catch (error) {
+    console.error('finish failed', error);
+    return c.json(fail('Could not save your run.'), 500);
+  }
 });
 
 /**

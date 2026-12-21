@@ -195,12 +195,17 @@ const updateStreak = async (
 
 export const getStats = async (
   puzzleKey: string
-): Promise<{ players: number; escaped: number }> => {
-  const [stats, escaped] = await Promise.all([
+): Promise<{ players: number; escaped: number; fastestMs: number | null }> => {
+  const [stats, escaped, topOne] = await Promise.all([
     redis.hGetAll(keys.stats(puzzleKey)),
     redis.zCard(keys.board(puzzleKey)),
+    redis.zRange(keys.board(puzzleKey), 0, 0, { by: 'rank' }),
   ]);
-  return { players: Number(stats.players ?? 0), escaped };
+  return {
+    players: Number(stats.players ?? 0),
+    escaped,
+    fastestMs: topOne[0]?.score ?? null,
+  };
 };
 
 const buildResult = async (

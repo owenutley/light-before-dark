@@ -201,7 +201,10 @@ export const showResult = (
     facts.append(box);
   };
   if (escaped) {
-    fact('steps', `${result.steps}`);
+    fact(
+      result.steps === result.shortest ? 'steps (optimal)' : 'steps',
+      `${result.steps}`
+    );
     fact('shortest', `${result.shortest}`);
   }
   if (result.rank) fact('place', `${result.rank} of ${result.escaped}`);

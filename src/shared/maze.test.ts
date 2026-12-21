@@ -7,11 +7,12 @@ import {
   cellIndex,
   DIRS,
   DIR_LIST,
+  hasWall,
   tryStep,
   type Dir,
 } from './maze.ts';
 import { MODES, MODE_IDS } from './modes.ts';
-import { computeVision, allWallEdges } from './vision.ts';
+import { computeVision, allWallEdges, edgeOf, cellWallEdges } from './vision.ts';
 import { owlAt, stepCat, type CatState } from './creatures.ts';
 import { rngFromString } from './rng.ts';
 import { starsFor, NIGHTFALL_MS } from './scoring.ts';
@@ -115,6 +116,41 @@ test('vision never shows more than the real walls', () => {
     const v = computeVision(maze, mode, maze.start, 'U');
     for (const e of v.edges) assert.ok(real.has(e));
     assert.equal(v.cells.get(cellIndex(maze, maze.start.x, maze.start.y)), 1);
+  }
+});
+
+test('hall vision shows side walls along the hall up to the end wall', () => {
+  const { maze } = generateMaze({ seed: 'hall-sides', size: 9, braid: 0.1 });
+  const v = computeVision(maze, MODES.hall, maze.start, 'U');
+  for (const dir of ['U', 'R', 'D', 'L'] as const) {
+    const sides =
+      dir === 'U' || dir === 'D' ? (['L', 'R'] as const) : (['U', 'D'] as const);
+    let cur = maze.start;
+    for (let step = 1; step < 64; step++) {
+      const res = tryStep(maze, cur, dir);
+      if (res.kind !== 'moved') break;
+      cur = res.to;
+      for (const side of sides) {
+        if (hasWall(maze, cur.x, cur.y, side)) {
+          assert.ok(v.edges.has(edgeOf(maze, cur.x, cur.y, side)));
+        }
+      }
+    }
+  }
+});
+
+test('xray vision sees all 8 surrounding cells and their walls regardless of walls', () => {
+  const { maze } = generateMaze({ seed: 'xray-test', size: 9, braid: 0.1 });
+  const v = computeVision(maze, MODES.xray, maze.start, 'U');
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = maze.start.x + dx;
+      const ny = maze.start.y + dy;
+      assert.ok((v.cells.get(cellIndex(maze, nx, ny)) ?? 0) > 0);
+      for (const edge of cellWallEdges(maze, nx, ny)) {
+        assert.ok(v.edges.has(edge));
+      }
+    }
   }
 });
 

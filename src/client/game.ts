@@ -171,7 +171,10 @@ const main = async (): Promise<void> => {
       if (practice) handlePracticeEnd(end);
       else void handleScoredEnd(end);
     },
-    topReserve: () => 0,
+    topReserve: () => {
+      const h = hud.root.getBoundingClientRect().height;
+      return h > 0 ? Math.ceil(h + 12) : 48;
+    },
   };
 
   const game = new Phaser.Game({
